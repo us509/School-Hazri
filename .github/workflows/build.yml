@@ -227,7 +227,7 @@ jobs:
                       lib_m = re.search(r'System\.loadLibrary\(\s*"([a-zA-Z0-9_-]+)"\s*\)', comb)
                       lib_nm = lib_m.group(1) if lib_m else 'usnative'
                       srcs_str = ' '.join(cpp_names)
-                      open('app/src/main/cpp/CMakeLists.txt', 'w').write(f'cmake_minimum_required(VERSION 3.22.1)\nproject("{lib_nm}")\nadd_library({lib_nm} SHARED {srcs_str})\ntarget_link_options({lib_nm} PRIVATE "-Wl,-z,max-page-size=16384")\nfind_library(log-lib log)\ntarget_link_libraries({lib_nm} ${{log-lib}} android)\n')
+                      open('app/src/main/cpp/CMakeLists.txt', 'w').write(f'cmake_minimum_required(VERSION 3.22.1)\nproject("{lib_nm}")\nadd_library({lib_nm} SHARED {srcs_str})\ntarget_link_options({lib_nm} PRIVATE "-Wl,-z,max-page-size=16384")\nfind_library(log-lib log)\ntarget_link_libraries({lib_nm} {chr(36)}{{log-lib}} android)\n')
                   ndk_dc = '    ndk { abiFilters "arm64-v8a", "armeabi-v7a" }\n    externalNativeBuild { cmake { arguments "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,-z,max-page-size=16384" } }\n'
                   ndk_ext = '  externalNativeBuild { cmake { path "src/main/cpp/CMakeLists.txt" } }\n'
               for ic_cand in ('icon.png', 'ic_launcher.png', 'app_icon.png'):
