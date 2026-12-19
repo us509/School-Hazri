@@ -251,7 +251,7 @@ public class AttendanceActivity extends AppCompatActivity {
             TextView tvName = convertView.findViewById(R.id.tvName);
             CheckBox cb = convertView.findViewById(R.id.cbPresent);
 
-            String roll = isEmpty(s.rollNo) ? "-" : s.rollNo;
+            String roll = AttendanceActivity.this.isEmpty(s.rollNo) ? "-" : s.rollNo;
             tvName.setText(roll + ".  " + s.name);
 
             cb.setOnCheckedChangeListener(null);
