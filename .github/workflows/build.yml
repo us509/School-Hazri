@@ -1,4 +1,4 @@
-# US_BUILDER_WF_V15
+# US_BUILDER_WF_V16
 name: US Cloud Android Builder
 on:
   workflow_dispatch:
@@ -285,7 +285,93 @@ jobs:
               if os.path.exists('AndroidManifest.xml') and not os.path.exists('app/src/main/AndroidManifest.xml'):
                   shutil.copy2('AndroidManifest.xml', 'app/src/main/AndroidManifest.xml')
           else:
-              for s in glob.glob('app/src/main/java/**/*.java', recursive=True) + glob.glob('app/src/main/java/**/*.kt', recursive=True):
+              def sync_gradle_version(g_txt, v_code, v_name):
+                  gn = len(g_txt)
+                  gm = list(g_txt)
+                  gi = 0
+                  while gi < gn:
+                      gc = g_txt[gi]
+                      gnxt = g_txt[gi + 1] if gi + 1 < gn else ''
+                      if gc == '/' and gnxt == '/':
+                          while gi < gn and g_txt[gi] != '\n': gm[gi] = ' '; gi += 1
+                          continue
+                      if gc == '/' and gnxt == '*':
+                          gm[gi] = ' '; gm[gi + 1] = ' '; gi += 2
+                          while gi < gn:
+                              if g_txt[gi] == '*' and gi + 1 < gn and g_txt[gi + 1] == '/':
+                                  gm[gi] = ' '; gm[gi + 1] = ' '; gi += 2; break
+                              if g_txt[gi] != '\n': gm[gi] = ' '
+                              gi += 1
+                          continue
+                      if gc in ('"', "'"):
+                          gq = gc
+                          if g_txt[gi:gi + 3] == gq * 3:
+                              gm[gi] = gm[gi + 1] = gm[gi + 2] = ' '; gi += 3
+                              while gi < gn:
+                                  if g_txt[gi:gi + 3] == gq * 3:
+                                      gm[gi] = gm[gi + 1] = gm[gi + 2] = ' '; gi += 3; break
+                                  if g_txt[gi] != '\n': gm[gi] = ' '
+                                  gi += 1
+                              continue
+                          gi += 1
+                          while gi < gn:
+                              gch = g_txt[gi]
+                              if gch == '\\' and gi + 1 < gn:
+                                  gm[gi] = ' '
+                                  if g_txt[gi + 1] != '\n': gm[gi + 1] = ' '
+                                  gi += 2; continue
+                              if gch == gq: gi += 1; break
+                              if gch != '\n': gm[gi] = ' '
+                              gi += 1
+                          continue
+                      gi += 1
+                  mstr = ''.join(gm)
+                  dcm = re.search(r'\bdefaultConfig\s*\{', mstr)
+                  if not dcm: return g_txt, False, False, ['WARNING: defaultConfig block not found']
+                  dc_o = dcm.end() - 1; dpth = 0; dc_c = -1
+                  for gp in range(dc_o, gn):
+                      if mstr[gp] == '{': dpth += 1
+                      elif mstr[gp] == '}':
+                          dpth -= 1
+                          if dpth == 0: dc_c = gp; break
+                  if dc_c == -1: return g_txt, False, False, ['WARNING: unclosed defaultConfig block']
+                  bs, be = dc_o + 1, dc_c
+                  d0 = [False] * (be - bs); cd = 0
+                  for gp in range(bs, be):
+                      if mstr[gp] == '{': cd += 1
+                      elif mstr[gp] == '}': cd -= 1
+                      elif cd == 0: d0[gp - bs] = True
+                  dc_m = mstr[bs:be]; dc_orig = g_txt[bs:be]
+                  edits = []; msgs = []; vc_ok = False; vn_ok = False
+                  for mm in re.finditer(r'\b(versionCode)(\s*(?:=\s*|\(\s*|\s+))(\d+)\s*(\))?', dc_m):
+                      if not d0[mm.start()]: continue
+                      if ('(' in mm.group(2)) and mm.group(4) != ')': continue
+                      old_vc = mm.group(3)
+                      edits.append((mm.start(3), mm.end(3), str(v_code)))
+                      vc_ok = True; msgs.append(f'versionCode {old_vc} -> {v_code}')
+                      if int(v_code) < int(old_vc): msgs.append(f'NOTE: new versionCode {v_code} is lower than old {old_vc}')
+                      break
+                  for mm in re.finditer(r'\b(versionName)(\s*(?:=\s*|\(\s*|\s+))(["\'])([^"\'\n]*)\3', dc_orig):
+                      if not d0[mm.start()]: continue
+                      if mstr[bs + mm.start():bs + mm.start() + 11] != 'versionName': continue
+                      old_vn = mm.group(4); qq = mm.group(3)
+                      rv = v_name.replace('\\', '\\\\').replace(qq, '\\' + qq)
+                      edits.append((mm.start(4), mm.end(4), rv))
+                      vn_ok = True; msgs.append(f'versionName "{old_vn}" -> "{v_name}"')
+                      break
+                  if not vc_ok: msgs.append('WARNING: numeric versionCode not matched in defaultConfig')
+                  if not vn_ok: msgs.append('WARNING: string versionName not matched in defaultConfig')
+                  ndc = dc_orig
+                  for es, ee, er in sorted(edits, key=lambda x: x[0], reverse=True):
+                      ndc = ndc[:es] + er + ndc[ee:]
+                  return g_txt[:bs] + ndc + g_txt[be:], vc_ok, vn_ok, msgs
+              for gf in ('app/build.gradle', 'app/build.gradle.kts'):
+                  if os.path.exists(gf):
+                      gt = open(gf, 'r', encoding='utf-8', errors='ignore').read()
+                      ngt, vc_h, vn_h, gmsgs = sync_gradle_version(gt, ver_code, ver_name)
+                      if vc_h or vn_h: open(gf, 'w', encoding='utf-8').write(ngt)
+                      print(f'[US Version Sync] {gf}: ' + '; '.join(gmsgs))
+              for s in glob.glob('app/src/main/java/**/*.java', recursive=True) + glob.glob('app/src/main/java/**/*.kt', recursive=True) + glob.glob('app/src/main/kotlin/**/*.kt', recursive=True):
                   comb += '\n' + open(s, 'r', encoding='utf-8', errors='ignore').read()
           code_only = strip_comments_and_strings(comb)
           def has_api(*toks): return any(re.search(r'\b' + re.escape(x) + r'\b', code_only) for x in toks)
@@ -348,8 +434,8 @@ jobs:
           else:
               mtxt = open(mpath, 'r', encoding='utf-8').read()
               add_p = ''.join([pt for pt in dict.fromkeys(m_perms) if pt.split('"')[1] not in mtxt])
-              if add_p and '<application' in mtxt:
-                  open(mpath, 'w').write(mtxt.replace('<application', add_p + '<application', 1))
+              if add_p and re.search(r'<application\b', mtxt, re.I):
+                  open(mpath, 'w', encoding='utf-8').write(re.sub(r'(<application\b)', add_p + r'\1', mtxt, count=1, flags=re.I))
           auto_rt = list(dict.fromkeys(auto_rt))
           if auto_rt or need_all_files or need_overlay:
               pdir_u = 'app/src/main/java/com/us/perm'
@@ -473,15 +559,30 @@ jobs:
                   'import android.widget.*;\n'
                   'import org.json.JSONObject;\n'
                   'import java.io.*;\n'
+                  'import java.lang.ref.WeakReference;\n'
                   'import java.net.*;\n'
                   'import java.nio.charset.StandardCharsets;\n'
                   'import java.util.Locale;\n'
                   'public class USAutoUpdaterProvider extends ContentProvider {\n'
                   '  private static final String VERSION_JSON_URL = "' + u_esc + '";\n'
-                  '  private static volatile boolean checked = false;\n'
+                  '  private static WeakReference<Activity> currentActRef = new WeakReference<Activity>(null);\n'
+                  '  private static WeakReference<Activity> dialogActRef = new WeakReference<Activity>(null);\n'
+                  '  private static volatile boolean checkedOk = false;\n'
+                  '  private static volatile boolean checkInFlight = false;\n'
+                  '  private static volatile long lastCheckMs = 0L;\n'
+                  '  private static volatile long dismissedVerCode = -1L;\n'
+                  '  private static volatile boolean dialogShowing = false;\n'
                   '  private static volatile boolean downloading = false;\n'
+                  '  private static volatile boolean pendingInstallReady = false;\n'
                   '  private static volatile String pendingApkUrl = "";\n'
                   '  private static volatile String pendingVerName = "";\n'
+                  '  private static volatile boolean hasPendingDialog = false;\n'
+                  '  private static volatile long pendDlgCode = 0L;\n'
+                  '  private static volatile String pendDlgCur = "";\n'
+                  '  private static volatile String pendDlgNew = "";\n'
+                  '  private static volatile String pendDlgLog = "";\n'
+                  '  private static volatile String pendDlgUrl = "";\n'
+                  '  private static volatile boolean pendDlgForce = false;\n'
                   '  public boolean onCreate() {\n'
                   '    try {\n'
                   '      if (VERSION_JSON_URL.isEmpty()) return true;\n'
@@ -490,8 +591,12 @@ jobs:
                   '      if (app instanceof Application) {\n'
                   '        ((Application) app).registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {\n'
                   '          public void onActivityResumed(final Activity a) {\n'
-                  '            if (a == null || a.isFinishing()) return;\n'
-                  '            if (Build.VERSION.SDK_INT >= 17 && a.isDestroyed()) return;\n'
+                  '            if (!isAlive(a)) return;\n'
+                  '            currentActRef = new WeakReference<Activity>(a);\n'
+                  '            if (pendingInstallReady) {\n'
+                  '              pendingInstallReady = false;\n'
+                  '              if (isValidApk(updFile(a.getApplicationContext()))) { openInstaller(a); return; }\n'
+                  '            }\n'
                   '            if (!pendingApkUrl.isEmpty() && !downloading) {\n'
                   '              if (Build.VERSION.SDK_INT < 26 || a.getPackageManager().canRequestPackageInstalls()) {\n'
                   '                String u = pendingApkUrl; String v = pendingVerName;\n'
@@ -499,9 +604,19 @@ jobs:
                   '                startDownload(a, u, v); return;\n'
                   '              }\n'
                   '            }\n'
-                  '            if (checked) return;\n'
-                  '            checked = true;\n'
-                  '            new Handler(Looper.getMainLooper()).postDelayed(new Runnable() { public void run() { checkUpdate(a); } }, 1200L);\n'
+                  '            if (hasPendingDialog && !downloading && !isDialogOpen()) {\n'
+                  '              hasPendingDialog = false;\n'
+                  '              if (pendDlgCode != dismissedVerCode) {\n'
+                  '                showDialog(a, pendDlgCode, pendDlgCur, pendDlgNew, pendDlgLog, pendDlgUrl, pendDlgForce);\n'
+                  '                return;\n'
+                  '              }\n'
+                  '            }\n'
+                  '            if (checkedOk || checkInFlight || isDialogOpen() || downloading) return;\n'
+                  '            long now = System.currentTimeMillis();\n'
+                  '            if (lastCheckMs > 0L && (now - lastCheckMs) < 15000L) return;\n'
+                  '            lastCheckMs = now; checkInFlight = true;\n'
+                  '            final Context appCtx = a.getApplicationContext();\n'
+                  '            new Handler(Looper.getMainLooper()).postDelayed(new Runnable() { public void run() { checkUpdate(appCtx, a); } }, 1200L);\n'
                   '          }\n'
                   '          public void onActivityCreated(Activity a, Bundle b) {}\n'
                   '          public void onActivityStarted(Activity a) {}\n'
@@ -514,6 +629,13 @@ jobs:
                   '    } catch (Throwable ignored) {}\n'
                   '    return true;\n'
                   '  }\n'
+                  '  private static boolean isAlive(Activity a) { return a != null && !a.isFinishing() && (Build.VERSION.SDK_INT < 17 || !a.isDestroyed()); }\n'
+                  '  private static Activity pickAlive(Activity fallback) {\n'
+                  '    Activity cur = currentActRef.get();\n'
+                  '    if (isAlive(cur)) return cur;\n'
+                  '    return isAlive(fallback) ? fallback : null;\n'
+                  '  }\n'
+                  '  private static boolean isDialogOpen() { return dialogShowing && isAlive(dialogActRef.get()); }\n'
                   '  private static long curVerCode(Context ctx) {\n'
                   '    try { PackageInfo pi = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0); return Build.VERSION.SDK_INT >= 28 ? pi.getLongVersionCode() : pi.versionCode; } catch (Throwable t) { return 0L; }\n'
                   '  }\n'
@@ -521,9 +643,14 @@ jobs:
                   '    try { PackageInfo pi = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0); if (pi != null && pi.versionName != null && !pi.versionName.trim().isEmpty()) return pi.versionName.trim(); } catch (Throwable ignored) {}\n'
                   '    return "1.0";\n'
                   '  }\n'
-                  '  private static boolean isAlive(Activity a) { return a != null && !a.isFinishing() && (Build.VERSION.SDK_INT < 17 || !a.isDestroyed()); }\n'
-                  '  private static void checkUpdate(final Activity act) {\n'
-                  '    final Context appCtx = act.getApplicationContext();\n'
+                  '  private static boolean isValidApk(File f) {\n'
+                  '    if (f == null || !f.exists() || f.length() < 1024L) return false;\n'
+                  '    FileInputStream fis = null;\n'
+                  '    try { fis = new FileInputStream(f); byte[] h = new byte[4]; int r = fis.read(h); return r == 4 && h[0] == 0x50 && h[1] == 0x4B && h[2] == 0x03 && h[3] == 0x04; }\n'
+                  '    catch (Throwable t) { return false; }\n'
+                  '    finally { if (fis != null) { try { fis.close(); } catch (Throwable ignored) {} } }\n'
+                  '  }\n'
+                  '  private static void checkUpdate(final Context appCtx, final Activity fallbackAct) {\n'
                   '    new Thread(new Runnable() {\n'
                   '      public void run() {\n'
                   '        HttpURLConnection conn = null; BufferedReader br = null;\n'
@@ -548,40 +675,59 @@ jobs:
                   '          final String changelog = obj.optString("changelog", "New improvements and bug fixes.").trim();\n'
                   '          final boolean force = obj.optBoolean("force", false);\n'
                   '          final long curCode = curVerCode(appCtx); final String curName = curVerName(appCtx);\n'
-                  '          if (onlineCode > curCode && (apkUrl.startsWith("https://") || apkUrl.startsWith("http://"))) {\n'
-                  '            new Handler(Looper.getMainLooper()).post(new Runnable() {\n'
-                  '              public void run() { if (isAlive(act)) showDialog(act, curName, newName, changelog, apkUrl, force); }\n'
-                  '            });\n'
+                  '          checkedOk = true;\n'
+                  '          if (onlineCode <= curCode) {\n'
+                  '            try { File old = updFile(appCtx); if (old.exists()) old.delete(); } catch (Throwable ignored) {}\n'
+                  '            return;\n'
                   '          }\n'
+                  '          if (onlineCode == dismissedVerCode || !(apkUrl.startsWith("https://") || apkUrl.startsWith("http://"))) return;\n'
+                  '          new Handler(Looper.getMainLooper()).post(new Runnable() {\n'
+                  '            public void run() {\n'
+                  '              Activity target = pickAlive(fallbackAct);\n'
+                  '              if (target != null && !isDialogOpen() && !downloading) {\n'
+                  '                showDialog(target, onlineCode, curName, newName, changelog, apkUrl, force);\n'
+                  '              } else {\n'
+                  '                pendDlgCode = onlineCode; pendDlgCur = curName; pendDlgNew = newName;\n'
+                  '                pendDlgLog = changelog; pendDlgUrl = apkUrl; pendDlgForce = force;\n'
+                  '                hasPendingDialog = true;\n'
+                  '              }\n'
+                  '            }\n'
+                  '          });\n'
                   '        } catch (Throwable ignored) {} finally {\n'
+                  '          checkInFlight = false;\n'
                   '          if (br != null) { try { br.close(); } catch (Throwable ignored) {} }\n'
                   '          if (conn != null) { try { conn.disconnect(); } catch (Throwable ignored) {} }\n'
                   '        }\n'
                   '      }\n'
                   '    }).start();\n'
                   '  }\n'
-                  '  private static void showDialog(final Activity act, String curN, final String newN, String log, final String apkUrl, boolean force) {\n'
+                  '  private static void showDialog(final Activity act, final long onlineCode, String curN, final String newN, String log, final String apkUrl, boolean force) {\n'
                   '    try {\n'
+                  '      if (!isAlive(act) || isDialogOpen()) return;\n'
                   '      String msg = "Current Version: v" + curN + "\\nNew Version: v" + newN + "\\n\\nWhat\'s New:\\n" + log;\n'
                   '      AlertDialog.Builder b = new AlertDialog.Builder(act).setTitle("Update Available!").setMessage(msg).setCancelable(false)\n'
                   '        .setPositiveButton("Update", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { onUpdateTap(act, apkUrl, newN); } });\n'
-                  '      if (!force) b.setNegativeButton("Later", null);\n'
-                  '      AlertDialog dlg = b.create(); dlg.setCanceledOnTouchOutside(false); dlg.show();\n'
+                  '      if (!force) b.setNegativeButton("Later", new DialogInterface.OnClickListener() { public void onClick(DialogInterface d, int w) { dismissedVerCode = onlineCode; } });\n'
+                  '      AlertDialog dlg = b.create(); dlg.setCanceledOnTouchOutside(false);\n'
+                  '      dlg.setOnDismissListener(new DialogInterface.OnDismissListener() { public void onDismiss(DialogInterface d) { dialogShowing = false; } });\n'
+                  '      dialogShowing = true; dialogActRef = new WeakReference<Activity>(act);\n'
+                  '      dlg.show();\n'
                   '      if (force) {\n'
                   '        Button pos = dlg.getButton(DialogInterface.BUTTON_POSITIVE);\n'
                   '        if (pos != null) pos.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { onUpdateTap(act, apkUrl, newN); } });\n'
                   '      }\n'
-                  '    } catch (Throwable ignored) {}\n'
+                  '    } catch (Throwable ignored) { dialogShowing = false; }\n'
                   '  }\n'
                   '  private static void onUpdateTap(Activity act, String apkUrl, String newN) {\n'
                   '    try {\n'
-                  '      if (Build.VERSION.SDK_INT >= 26 && !act.getPackageManager().canRequestPackageInstalls()) {\n'
+                  '      Activity target = pickAlive(act); if (target == null) return;\n'
+                  '      if (Build.VERSION.SDK_INT >= 26 && !target.getPackageManager().canRequestPackageInstalls()) {\n'
                   '        pendingApkUrl = apkUrl; pendingVerName = newN;\n'
-                  '        Toast.makeText(act, "Allow Install unknown apps to update this app.", Toast.LENGTH_LONG).show();\n'
-                  '        act.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + act.getPackageName())));\n'
+                  '        Toast.makeText(target, "Allow Install unknown apps to update this app.", Toast.LENGTH_LONG).show();\n'
+                  '        target.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + target.getPackageName())));\n'
                   '        return;\n'
                   '      }\n'
-                  '      startDownload(act, apkUrl, newN);\n'
+                  '      startDownload(target, apkUrl, newN);\n'
                   '    } catch (Throwable t) { Toast.makeText(act, "Could not start update: " + t.getMessage(), Toast.LENGTH_LONG).show(); }\n'
                   '  }\n'
                   '  private static File updFile(Context ctx) {\n'
@@ -658,17 +804,19 @@ jobs:
                   '            }\n'
                   '          }\n'
                   '          fos.flush(); fos.close(); fos = null; is.close(); is = null; conn.disconnect(); conn = null;\n'
-                  '          if (outFile.length() < 1024L || (totalBytes > 0L && done != totalBytes)) throw new Exception("Incomplete APK download");\n'
+                  '          if (totalBytes > 0L && done != totalBytes) throw new Exception("Incomplete APK download");\n'
+                  '          if (!isValidApk(outFile)) throw new Exception("Downloaded file is not a valid APK");\n'
                   '          ui.post(new Runnable() { public void run() {\n'
-                  '            downloading = false; try { if (dlg.isShowing()) dlg.dismiss(); } catch (Throwable ignored) {}\n'
-                  '            if (isAlive(act)) openInstaller(act);\n'
+                  '            downloading = false; try { if (dlg.isShowing() && isAlive(act)) dlg.dismiss(); } catch (Throwable ignored) {}\n'
+                  '            Activity target = pickAlive(act);\n'
+                  '            if (target != null) { openInstaller(target); } else { pendingInstallReady = true; Toast.makeText(appCtx, "Update ready. Return to app to install.", Toast.LENGTH_LONG).show(); }\n'
                   '          }});\n'
                   '        } catch (final Throwable err) {\n'
                   '          if (outFile.exists()) { try { outFile.delete(); } catch (Throwable ignored) {} }\n'
                   '          final boolean wasC = canceled[0];\n'
                   '          ui.post(new Runnable() { public void run() {\n'
-                  '            downloading = false; try { if (dlg.isShowing()) dlg.dismiss(); } catch (Throwable ignored) {}\n'
-                  '            if (!wasC && isAlive(act)) Toast.makeText(act, "Update download failed: " + err.getMessage(), Toast.LENGTH_LONG).show();\n'
+                  '            downloading = false; try { if (dlg.isShowing() && isAlive(act)) dlg.dismiss(); } catch (Throwable ignored) {}\n'
+                  '            if (!wasC) Toast.makeText(appCtx, "Update download failed: " + err.getMessage(), Toast.LENGTH_LONG).show();\n'
                   '          }});\n'
                   '        } finally {\n'
                   '          if (fos != null) { try { fos.close(); } catch (Throwable ignored) {} }\n'
@@ -702,15 +850,23 @@ jobs:
                   '}\n'
               )
               open(os.path.join(udir, 'USAutoUpdaterProvider.java'), 'w', encoding='utf-8').write(upd_java)
+              mf_ok = False
               if os.path.exists(mpath):
                   mtxt = open(mpath, 'r', encoding='utf-8').read()
-                  if 'USAutoUpdaterProvider' not in mtxt and '</application>' in mtxt:
+                  if 'USAutoUpdaterProvider' in mtxt:
+                      mf_ok = True
+                  elif re.search(r'</application\s*>', mtxt, re.I):
                       uprov = '<provider android:name="com.us.updater.USAutoUpdaterProvider" android:authorities="${applicationId}.usupdater" android:exported="false" android:grantUriPermissions="true" android:initOrder="997"/>'
-                      open(mpath, 'w', encoding='utf-8').write(mtxt.replace('</application>', uprov + '</application>', 1))
+                      open(mpath, 'w', encoding='utf-8').write(re.sub(r'</application\s*>', uprov + '</application>', mtxt, count=1, flags=re.I))
+                      mf_ok = True
               if os.path.exists('app/proguard-rules.pro'):
                   pg = open('app/proguard-rules.pro', 'r', encoding='utf-8', errors='ignore').read()
                   if 'USAutoUpdaterProvider' not in pg:
                       open('app/proguard-rules.pro', 'a', encoding='utf-8').write('\n-keep public class com.us.updater.USAutoUpdaterProvider { *; }\n')
+              if mf_ok:
+                  print(f'[US Auto-Updater] Injected USAutoUpdaterProvider for {update_json_url}')
+              else:
+                  print('[US Auto-Updater WARNING] AndroidManifest.xml </application> not found; provider tag skipped')
           if extra_raw:
               os.makedirs('app/src/main/assets', exist_ok=True)
               os.makedirs('app/libs', exist_ok=True)
